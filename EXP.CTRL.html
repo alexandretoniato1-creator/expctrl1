@@ -6767,7 +6767,7 @@ function _saidasGarantirDia(){
 }
 
 // ══ AVISO DE VERSÃO DESATUALIZADA ══
-const APP_VERSAO = 68;
+const APP_VERSAO = 69;
 async function checarVersaoApp(){
   try {
     const { data, error } = await _sb.from('app_versao').select('versao').eq('id', 1).single();
@@ -10368,7 +10368,8 @@ function zplAgruparPorSku(zpl) {
     const sms = [...bloco.matchAll(/SKU:\s*([A-Z0-9_\-]+)/gi)].map(m=>m[1].trim());
     const nms = [...bloco.matchAll(/\^FO(?:16|30),115[^\^]*\^FH\^FD([^\^]{3,})\^FS/gi)]
                   .map(m=>m[1].replace(/_C3_A1/g,'á').replace(/_C3_A7/g,'ç').replace(/_C3_A3/g,'ã').trim());
-    const sku = sms[0] || bcs[0] || ('SKU-'+Date.now());
+    // o texto do ZPL vem com escape ^FH (VA_2DMA10) — grava o SKU de verdade (VA-MA10)
+    const sku = (sms[0] ? _skuReal(sms[0]) : '') || bcs[0] || ('SKU-'+Date.now());
     const nome = nms[0] || bcs[0] || sku;
     if (!grupos[sku]) grupos[sku] = { sku, descricao: nome, blocos: [], count: 0 };
     grupos[sku].blocos.push(bloco);
@@ -10378,6 +10379,7 @@ function zplAgruparPorSku(zpl) {
 }
 
 async function zplSalvar(sku, descricao, zpl) {
+  sku = _skuReal(String(sku || '').trim());          // nunca grava "XC_2DBRQ…": sempre XC-BRQ-…
   try {
     const { data: atual } = await _sb.from('zpl_biblioteca').select('zpl').eq('sku', sku).maybeSingle();
     const norm = z => String(z||'').replace(/\s+/g,'');
