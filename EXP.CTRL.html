@@ -6767,7 +6767,7 @@ function _saidasGarantirDia(){
 }
 
 // ══ AVISO DE VERSÃO DESATUALIZADA ══
-const APP_VERSAO = 69;
+const APP_VERSAO = 70;
 async function checarVersaoApp(){
   try {
     const { data, error } = await _sb.from('app_versao').select('versao').eq('id', 1).single();
@@ -10744,27 +10744,76 @@ async function etqCarregar(fullId) {
 }
 
 /* ── QZ Tray ──────────────────────────────────── */
+// Chrome 147+ (abril/2026): o site precisa da permissão "apps e serviços neste dispositivo" para falar com o QZ Tray
+async function _qzPermissaoChrome() {
+  if (!navigator.permissions || !navigator.permissions.query) return null;
+  for (const nome of ['loopback-network', 'local-network-access', 'local-network']) {
+    try { const r = await navigator.permissions.query({ name: nome }); if (r && r.state) return r.state; } catch (e) {}
+  }
+  return null;
+}
+function _qzMsgOffline() {
+  const m = window._qzMotivo;
+  if (m === 'denied') return '🔒 O Chrome está bloqueando o Outbox de falar com o QZ Tray — clique em "como resolver" (ao lado do status da impressora)';
+  if (m === 'prompt') return '🔔 O Chrome vai perguntar se o Outbox pode "acessar apps e serviços neste dispositivo": clique em PERMITIR';
+  if (typeof qz === 'undefined') return '⚠️ O QZ Tray não carregou nesta página — recarregue (F5)';
+  return '⚠️ QZ Tray offline — abra o QZ Tray (menu Iniciar) e tente de novo';
+}
+function qzAjuda() {
+  const m = window._qzMotivo;
+  const ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+  ov.onclick = e => { if (e.target === ov) ov.remove(); };
+  const passos = m === 'denied' ? `
+      <p>O Chrome está <b>bloqueando</b> o Outbox de conversar com o QZ Tray (é o que manda para a Zebra). Isso começou com uma atualização do Chrome — basta liberar uma vez neste computador:</p>
+      <ol>
+        <li>Clique no ícone <b>à esquerda do endereço</b> do site (cadeado ou ⚙ ajustes).</li>
+        <li>Clique em <b>Configurações do site</b>.</li>
+        <li>Procure <b>"Apps e serviços locais"</b>, <b>"Acesso à rede local"</b> ou <b>"Apps neste dispositivo"</b> e mude para <b>Permitir</b>.</li>
+        <li>Volte para o Outbox e aperte <b>F5</b>.</li>
+      </ol>` : `
+      <ol>
+        <li>Veja se o <b>QZ Tray</b> está aberto (ícone perto do relógio). Se não estiver, abra pelo menu Iniciar.</li>
+        <li>Aperte <b>F5</b> no Outbox.</li>
+        <li>Se o Chrome perguntar se o site pode <b>"acessar outros apps e serviços neste dispositivo"</b>, clique em <b>Permitir</b> — ignorar essa pergunta 3 vezes faz o Chrome bloquear sozinho.</li>
+        <li>Se o QZ perguntar se confia no site, clique em <b>Allow</b>.</li>
+      </ol>`;
+  ov.innerHTML = `<div style="background:var(--surface);border:1px solid var(--border2);border-radius:12px;max-width:520px;width:100%;padding:18px 20px;font-size:13px;line-height:1.55;color:var(--text)">
+    <div style="font-weight:700;font-size:15px;margin-bottom:8px">🖨 A impressão não está conectando</div>${passos}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+      <button class="btn btn-ghost btn-sm" onclick="this.closest('div[style*=fixed]').remove()">Fechar</button>
+      <button class="btn btn-primary btn-sm" onclick="this.closest('div[style*=fixed]').remove();window._qzStatus='disconnected';qzConectar().then(ok=>showToast(ok?'✅ QZ Tray conectado':_qzMsgOffline()))">Tentar de novo</button>
+    </div></div>`;
+  document.body.appendChild(ov);
+}
 async function qzConectar() {
   if(window._qzStatus==='connected') return true;
-  if(typeof qz==='undefined') return false;
+  if(typeof qz==='undefined') { window._qzMotivo=null; return false; }
   window._qzStatus='connecting'; etqRenderQzStatus();
   try {
-    if(!qz.websocket.isActive()) await qz.websocket.connect();
-    window._qzStatus='connected'; etqRenderQzStatus(); return true;
-  } catch { window._qzStatus='disconnected'; etqRenderQzStatus(); return false; }
+    if(!qz.websocket.isActive()) await qz.websocket.connect({ retries: 1, delay: 1 });
+    window._qzMotivo=null; window._qzStatus='connected'; etqRenderQzStatus(); return true;
+  } catch(e) {
+    console.warn('[QZ] não conectou:', e && e.message || e);
+    window._qzMotivo = await _qzPermissaoChrome();
+    window._qzStatus='disconnected'; etqRenderQzStatus();
+    if (window._qzMotivo === 'denied' && !window._qzAjudaMostrada) { window._qzAjudaMostrada = true; qzAjuda(); }
+    return false;
+  }
 }
 
 function etqRenderQzStatus() {
   document.querySelectorAll('.etq-qztray-status').forEach(el=>{
     const s=window._qzStatus;
     const d=s==='connected'?'etq-dot-conn':s==='connecting'?'etq-dot-wait':'etq-dot-disc';
-    const l=s==='connected'?'Impressora conectada':s==='connecting'?'conectando…':'QZ Tray offline';
-    el.innerHTML=`<div class="${d}"></div><span style="color:var(--muted)">${l}</span>`;
+    const l=s==='connected'?'Impressora conectada':s==='connecting'?'conectando…':(window._qzMotivo==='denied'?'Chrome bloqueou o QZ':'QZ Tray offline');
+    el.innerHTML=`<div class="${d}"></div><span style="color:var(--muted)">${l}</span>${s==='disconnected'?` <a href="#" onclick="qzAjuda();return false" style="font-size:10px;color:var(--accent);margin-left:4px">como resolver</a>`:''}`;
   });
   const bs=document.getElementById('bibStatusImpressora');
   if (bs) {
     const nome = localStorage.getItem('expctrl_impressora');
-    bs.innerHTML = (window._qzStatus==='connected'?'🟢 Conectada':window._qzStatus==='connecting'?'🟡 Conectando':'🔴 Offline')
+    bs.innerHTML = (window._qzStatus==='connected'?'🟢 Conectada':window._qzStatus==='connecting'?'🟡 Conectando':(window._qzMotivo==='denied'?'🔒 Chrome bloqueou':'🔴 Offline'))
+      + (window._qzStatus==='disconnected' ? `<div><a href="#" onclick="qzAjuda();return false" style="font-size:10px;color:var(--accent)">como resolver</a></div>` : '')
       + (nome ? `<div style="font-size:10px;color:var(--muted);font-weight:400;margin-top:2px">${nome}</div>` : '')
       + `<div><button class="btn btn-ghost btn-sm" style="font-size:9px;padding:2px 6px;margin-top:4px" onclick="trocarImpressora()">trocar impressora</button></div>`;
   }
@@ -10801,13 +10850,13 @@ async function zplEscolherImpressora(forcarNova) {
   return lista[idx];
 }
 async function trocarImpressora() {
-  if (!await qzConectar()) { showToast('⚠️ QZ Tray offline — abra o programa e tente de novo'); return; }
+  if (!await qzConectar()) { showToast(_qzMsgOffline()); return; }
   const nova = await zplEscolherImpressora(true);
   if (nova) etqRenderQzStatus();
 }
 async function zplEnviarParaImpressora(zplText) {
   const ok = await qzConectar();
-  if (!ok) { showToast('⚠️ QZ Tray offline'); return false; }
+  if (!ok) { showToast(_qzMsgOffline()); return false; }
   try {
     const impressora = await zplEscolherImpressora(false);
     if (!impressora) { showToast('❌ Nenhuma impressora selecionada'); return false; }
@@ -12819,7 +12868,7 @@ async function cxsImportar(fullId, file) {
 }
 // impressora 10×15 (a do Flex): escolhida uma vez e salva neste computador, separada da do rolo do ML
 async function cxsImpressora(trocar) {
-  if (!(await qzConectar())) { showToast('⚠️ QZ Tray offline — abra o programa e tente de novo'); return null; }
+  if (!(await qzConectar())) { showToast(_qzMsgOffline()); return null; }
   const lista = await zplListarImpressoras();
   const salva = localStorage.getItem('expctrl_impressora_10x15');
   if (!trocar && salva && lista.includes(salva)) return salva;
