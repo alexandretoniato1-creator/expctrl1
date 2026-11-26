@@ -6767,7 +6767,7 @@ function _saidasGarantirDia(){
 }
 
 // ══ AVISO DE VERSÃO DESATUALIZADA ══
-const APP_VERSAO = 70;
+const APP_VERSAO = 71;
 async function checarVersaoApp(){
   try {
     const { data, error } = await _sb.from('app_versao').select('versao').eq('id', 1).single();
@@ -11564,13 +11564,22 @@ window._etqCfg = {
   dpi:       203,   // ZDesigner ZD220 = 203 dpi
   colDireitaOffsetMm: 50.8 // distância real entre coluna esq/dir — CALIBRAR com a régua de teste
 };
+// O rolo do ML tem a 2ª etiqueta a ~50,8 mm da 1ª: fora de 40–65 mm só pode ser erro de digitação
+// (ex.: "5" no lugar de "50.8" imprime a etiqueta da direita EM CIMA da esquerda)
+const _OFFSET_MIN = 40, _OFFSET_MAX = 65;
 try {
-  const _salvo = localStorage.getItem('_etqColDireitaOffsetMm');
-  if (_salvo) window._etqCfg.colDireitaOffsetMm = parseFloat(_salvo);
+  const _salvo = parseFloat(String(localStorage.getItem('_etqColDireitaOffsetMm') || '').replace(',', '.'));
+  if (_salvo >= _OFFSET_MIN && _salvo <= _OFFSET_MAX) window._etqCfg.colDireitaOffsetMm = _salvo;
+  else if (localStorage.getItem('_etqColDireitaOffsetMm')) { localStorage.removeItem('_etqColDireitaOffsetMm'); window._etqOffsetCorrigido = _salvo; }
 } catch(e) {}
 
+setTimeout(() => { if (window._etqOffsetCorrigido != null && typeof showToast === 'function') showToast(`📐 O Offset dir. deste computador estava ${window._etqOffsetCorrigido} mm (errado) — voltou para 50.8 mm`); }, 3000);
 function etqDefinirOffsetColuna(mm) {
-  if (isNaN(mm) || mm<=0) return;
+  if (isNaN(mm) || mm < _OFFSET_MIN || mm > _OFFSET_MAX) {
+    showToast(`⚠️ Offset dir. tem que ficar entre ${_OFFSET_MIN} e ${_OFFSET_MAX} mm (o normal é 50.8). Mantido ${window._etqCfg.colDireitaOffsetMm} mm`);
+    document.querySelectorAll('input[onchange^="etqDefinirOffsetColuna"]').forEach(i => i.value = window._etqCfg.colDireitaOffsetMm);
+    return;
+  }
   window._etqCfg.colDireitaOffsetMm = mm;
   try { localStorage.setItem('_etqColDireitaOffsetMm', String(mm)); } catch(e) {}
   showToast(`📐 Offset da coluna direita: ${mm}mm`);
